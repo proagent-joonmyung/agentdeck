@@ -1033,11 +1033,7 @@ class Dashboard:
                                           market.VIEW_LABEL[market.VIEWS[self.market_view]])
                 elif self.page == GRAFANA_PAGE:
                     bad = [g.label for g in self.gf_tiles or [] if g.warn]
-                    svc_name = grafana.SERVICES[self.gf_service]["name"]
-                    small = render_message(" · ".join(x for x in (grafana.GF.get("name", "Grafana"), svc_name) if x),
-                                           ["Grafana 연결 안 됨" if self.gf_tiles is None else
-                                            ("경고: " + ", ".join(bad)) if bad else "정상",
-                                            "누르면 대시보드 열기"], "#f7768e" if bad or self.gf_tiles is None else "#7dcfff")
+                    small = grafana.render_wide(self.gf_tiles, grafana.SERVICES[self.gf_service]["name"], (458, 196))
                 elif self.page == 3:  # 시계 대신 워크트리 요약 (누르면 워크트리 페이지)
                     small = render_worktree_summary(self.wts)
                 elif self.page == DEV_PAGE:

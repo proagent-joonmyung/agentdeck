@@ -7,6 +7,8 @@ config.json 의 grafana:
   open                : 칸을 눌렀을 때 열 대시보드 경로 (예: /d/sumthing-cloud-run/x)
   services            : 가운데 버튼으로 돌려 볼 서비스 [{"name": "백엔드", "svc": "backend-prod"}, ...]
                         칸 series 의 {svc} 가 지금 서비스로 바뀐다 ({svc} 없는 칸은 늘 같음, 예: DB)
+  accent, icon, font  : 꾸미기 — 강조색, 넓은 칸 앱 아이콘 PNG, 서체 폴더 (굵게 *-Bold.otf / 보통 *-Medium.otf)
+                        아이콘·서체는 공개 저장소에 올리지 않게 assets/local/ (gitignore) 에 둔다
   tiles               : 칸 목록 (최대 10). 각 칸
       label, dashboard(uid), panel(제목), series(시리즈 이름에 들어간 글자),
       agg(last|sum|max, 기본 last), scale(곱할 값), unit, pct(0~1 → %), warn(넘으면 빨강)
@@ -16,12 +18,17 @@ config.json 의 grafana:
 from __future__ import annotations
 
 import base64
+import io
 import json
+import os
 import re
 import subprocess
 import time
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from PIL import Image, ImageDraw, ImageFont
 
 from config import CFG
 
@@ -38,6 +45,8 @@ class Tile:
     text: str
     warn: bool
     ratio: float | None
+    pct: bool = False
+    hist: list[float] = field(default_factory=list)  # 조회 범위의 값 (선그래프)
 
 
 def _req(path: str, body: dict | None = None) -> dict:
@@ -111,8 +120,126 @@ def collect(service: int = 0) -> list[Tile] | None:
         else:
             text = (f"{v:.0f}" if abs(v) >= 10 or v == int(v) else f"{v:.1f}") + spec.get("unit", "")
         warn = v is not None and "warn" in spec and v >= spec["warn"]
-        tiles.append(Tile(spec["label"], v, text, warn, min(max(v, 0), 1) if pct and v is not None else None))
+        hist = [x * spec.get("scale", 1) for x in vals if x is not None]
+        tiles.append(Tile(spec["label"], v, text, warn, min(max(v, 0), 1) if pct and v is not None else None,
+                          bool(pct), hist))
     return tiles
+
+
+# ---- 그리기 ----
+ROOT = os.path.dirname(os.path.abspath(__file__))
+ACCENT = GF.get("accent", "#F46800")
+BG, BG_WARN, MUTED, OK, BAD = "#141414", "#2a1311", "#8c8c8c", "#2fbf3a", "#ff5a4e"
+
+
+def _font(weight: str, size: int) -> ImageFont.FreeTypeFont:
+    from d200 import FONT_PATH
+
+    d = GF.get("font")
+    if d:
+        path = os.path.join(ROOT, d)
+        for f in sorted(os.listdir(path)) if os.path.isdir(path) else []:
+            if f.endswith(f"-{weight}.otf") or f.endswith(f"-{weight}.ttf"):
+                return ImageFont.truetype(os.path.join(path, f), size)
+    return ImageFont.truetype(FONT_PATH, size, index=6 if weight == "Bold" else 2)
+
+
+def _rgb(h: str) -> tuple[int, int, int]:
+    return tuple(int(h[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _png(img: Image.Image, size: tuple[int, int]) -> bytes:
+    buf = io.BytesIO()
+    img.resize(size, Image.LANCZOS).save(buf, "PNG")
+    return buf.getvalue()
+
+
+def _split(text: str) -> tuple[str, str]:
+    """'589ms' → ('589', 'ms'): 숫자는 크게, 단위는 작게."""
+    m = re.match(r"^([-+]?[\d.,]+)(.*)$", text)
+    return (m.group(1), m.group(2)) if m else (text, "")
+
+
+def render_tile(g: Tile, size: int = 196) -> bytes:
+    S = 2  # 2배로 그려 줄여 선·글자 가장자리를 매끄럽게
+    W = size * S
+    bg = BG_WARN if g.warn else BG
+    line = BAD if g.warn else ACCENT
+    img = Image.new("RGB", (W, W), bg)
+    d = ImageDraw.Draw(img)
+    pad = 16 * S
+    d.text((pad, pad), g.label, font=_font("Medium", 19 * S), fill=BAD if g.warn else MUTED, anchor="la")
+    num, unit = _split(g.text)
+    nf = _font("Bold", (52 if len(num) <= 4 else 40) * S)
+    d.text((pad, 92 * S), num, font=nf, fill="#ffffff", anchor="ls")
+    if unit:
+        x = pad + d.textlength(num, font=nf) + 4 * S
+        d.text((x, 92 * S), unit, font=_font("Medium", 20 * S), fill=MUTED, anchor="ls")
+
+    top, bot, x0, x1 = 112 * S, 176 * S, pad, W - pad
+    h = g.hist[-60:]
+    if len(h) >= 2:
+        lo, hi = (0.0, 1.0) if g.pct else (0.0, max(h) * 1.15 or 1.0)
+        pts = [(x0 + (x1 - x0) * i / (len(h) - 1), bot - (bot - top) * (min(max(v, lo), hi) - lo) / (hi - lo))
+               for i, v in enumerate(h)]
+        # 선 아래를 위에서 아래로 옅어지게 채운다
+        mask = Image.new("L", (W, W), 0)
+        ImageDraw.Draw(mask).polygon([(x0, bot), *pts, (x1, bot)], fill=255)
+        grad = Image.new("L", (1, W), 0)
+        for y in range(top, bot):
+            grad.putpixel((0, y), int(90 * (1 - (y - top) / (bot - top))))
+        alpha = Image.composite(grad.resize((W, W)), Image.new("L", (W, W), 0), mask)
+        img.paste(Image.new("RGB", (W, W), line), (0, 0), alpha)
+        d = ImageDraw.Draw(img)
+        d.line(pts, fill=line, width=3 * S, joint="curve")
+        ex, ey = pts[-1]
+        d.ellipse((ex - 5 * S, ey - 5 * S, ex + 5 * S, ey + 5 * S), fill=line, outline=bg, width=2 * S)
+    else:
+        d.line([(x0, bot), (x1, bot)], fill="#2a2a2a", width=2 * S)
+    return _png(img, (size, size))
+
+
+def render_wide(tiles: list[Tile] | None, service: str, size: tuple[int, int]) -> bytes:
+    from i18n import t
+
+    S = 2
+    W, H = size[0] * S, size[1] * S
+    img = Image.new("RGB", (W, H), BG)
+    d = ImageDraw.Draw(img)
+    icon_px = 132 * S
+    ix, iy = 24 * S, (H - icon_px) // 2
+    icon = GF.get("icon")
+    if icon and os.path.exists(os.path.join(ROOT, icon)):
+        ic = Image.open(os.path.join(ROOT, icon)).convert("RGBA").resize((icon_px, icon_px), Image.LANCZOS)
+        m = Image.new("L", (icon_px, icon_px), 0)
+        ImageDraw.Draw(m).rounded_rectangle((0, 0, icon_px - 1, icon_px - 1), radius=30 * S, fill=255)
+        img.paste(ic, (ix, iy), Image.composite(ic.getchannel("A"), m, m))
+        d.rounded_rectangle((ix, iy, ix + icon_px - 1, iy + icon_px - 1), radius=30 * S, outline="#2e2e2e", width=2 * S)
+    else:
+        d.rounded_rectangle((ix, iy, ix + icon_px, iy + icon_px), radius=30 * S, fill=ACCENT)
+
+    x = ix + icon_px + 22 * S
+    name = GF.get("name", "Grafana")
+    d.text((x, 44 * S), name, font=_font("Bold", 30 * S), fill="#ffffff", anchor="ls")
+    if service:
+        d.text((x + d.textlength(name, font=_font("Bold", 30 * S)) + 10 * S, 44 * S), service,
+               font=_font("Medium", 22 * S), fill=ACCENT, anchor="ls")
+    bad = [g.label for g in tiles or [] if g.warn]
+    if tiles is None:
+        col, head, sub = MUTED, t("연결 안 됨", "Offline"), "Grafana"
+    elif bad:
+        col, head, sub = BAD, t("경고", "Alert") + f" {len(bad)}", ", ".join(bad)
+    else:
+        col, head, sub = OK, t("정상", "All good"), " · ".join(f"{g.label} {g.text}" for g in tiles[:2])
+    d.ellipse((x, 78 * S, x + 18 * S, 96 * S), fill=col)
+    d.text((x + 28 * S, 87 * S), head, font=_font("Bold", 34 * S), fill=col, anchor="lm")
+    f = _font("Medium", 18 * S)
+    while d.textlength(sub, font=f) > W - x - 20 * S and len(sub) > 4:
+        sub = sub[:-2]
+    d.text((x, 132 * S), sub, font=f, fill="#d0d0d0", anchor="ls")
+    d.text((x, 166 * S), f"{datetime.now():%H:%M} · " + t("누르면 대시보드", "press to open"),
+           font=_font("Medium", 16 * S), fill=MUTED, anchor="ls")
+    return _png(img, size)
 
 
 def open_dashboard() -> None:

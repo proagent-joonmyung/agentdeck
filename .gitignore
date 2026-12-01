@@ -13,3 +13,6 @@ refs/
 .moai/
 .DS_Store
 auto-update.log
+
+# 개인 브랜드 자산 (config.json 이 가리킴, 공개 저장소에 올리지 않음)
+assets/local/

@@ -610,15 +610,15 @@ def page_market(view: str, quotes, show_price: bool = False) -> dict[int, Button
 
 
 def page_grafana(tiles) -> dict[int, Button]:
-    """모니터링: Grafana 패널 값 10칸. 경고값을 넘으면 빨간 칸."""
-    p: dict[int, Button] = {i: Button(bg=BG) for i in range(10)}
+    """모니터링: Grafana 패널 값 10칸 (값 + 지난 범위 선그래프). 경고값을 넘으면 빨간 칸."""
+    import grafana
+
+    p: dict[int, Button] = {i: Button(bg=grafana.BG) for i in range(10)}
     if tiles is None:
         p[0] = Button(header="Grafana", raw_header=True, title="-", sub="연결 안 됨", bg=BG, accent=RED)
         return p
     for i, g in enumerate(tiles[:10]):
-        p[i] = Button(header=g.label, raw_header=True, title=g.text, bg="#5c2230" if g.warn else BG,
-                      header_fg="#ffffff" if g.warn else "#7dcfff", border=RED if g.warn else None,
-                      ratio=g.ratio, accent=RED if g.warn else "#7dcfff")
+        p[i] = Button(image=grafana.render_tile(g))
     return p
 
 
