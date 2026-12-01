@@ -87,7 +87,7 @@
   "flow": {"enabled": false},
   "higgsfield": {"enabled": false},
   "round": {"projects": []},
-  "grafana": {"name": "Grafana", "url": "http://localhost:3001", "user": "admin", "password": "admin",
+  "grafana": {"name": "Grafana", "url": "http://localhost:3001", "token": "", "open_url": "",
               "vars": {}, "range": "now-1h", "open": "/d/<dashboard-uid>",
               "accent": "#F46800", "icon": "assets/local/<app-icon>.png", "font": "assets/local", "tiles": []}
 }

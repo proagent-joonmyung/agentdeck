@@ -1,7 +1,9 @@
 """Grafana 대시보드 패널 값을 덱 칸으로 (모니터링 페이지).
 
 config.json 의 grafana:
-  url, user, password : Grafana 주소와 로그인 (로컬 docker 기본 admin/admin)
+  url                 : 덱이 데이터를 읽을 Grafana 주소 (Cloudflare Access 뒤라면 Tailscale 주소)
+  token               : Grafana 서비스 계정 토큰 (Viewer 면 충분). 없으면 user/password (기본 admin/admin)
+  open_url            : 칸을 눌렀을 때 브라우저로 열 주소 (없으면 url). open 경로가 뒤에 붙는다
   vars                : 패널 쿼리 속 $변수 값 (예: {"project": "...", "datasource": "gcp-monitoring"})
   range               : 조회 범위 (기본 now-1h)
   open                : 칸을 눌렀을 때 열 대시보드 경로 (예: /d/sumthing-cloud-run/x)
@@ -50,9 +52,12 @@ class Tile:
 
 
 def _req(path: str, body: dict | None = None) -> dict:
-    auth = base64.b64encode(f"{GF.get('user', 'admin')}:{GF.get('password', 'admin')}".encode()).decode()
+    if GF.get("token"):
+        auth = "Bearer " + GF["token"]
+    else:
+        auth = "Basic " + base64.b64encode(f"{GF.get('user', 'admin')}:{GF.get('password', 'admin')}".encode()).decode()
     r = urllib.request.Request(URL + path, json.dumps(body).encode() if body else None,
-                               {"Content-Type": "application/json", "Authorization": "Basic " + auth})
+                               {"Content-Type": "application/json", "Authorization": auth})
     with urllib.request.urlopen(r, timeout=20) as f:
         return json.load(f)
 
@@ -243,7 +248,7 @@ def render_wide(tiles: list[Tile] | None, service: str, size: tuple[int, int]) -
 
 
 def open_dashboard() -> None:
-    subprocess.run(["open", URL + GF.get("open", "/")], capture_output=True, timeout=10)
+    subprocess.run(["open", GF.get("open_url", URL).rstrip("/") + GF.get("open", "/")], capture_output=True, timeout=10)
 
 
 if __name__ == "__main__":
