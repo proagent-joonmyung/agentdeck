@@ -20,7 +20,8 @@ from d200 import SMALL_BACKGROUND, Button, InputEvent
 from drivers import open_deck
 from machines import MachineStat, machine_stats
 from pages import (LLM, Limit, color_for, nav, nav_device, nav_worktrees, page_device, page_grid, page_machines,
-                   page_pomodoro, page_market, page_round, round_layout, page_studio, page_summary, page_worktrees, pct)
+                   page_pomodoro, page_market, page_grafana, page_round, round_layout, page_studio, page_summary, page_worktrees, pct)
+import grafana
 import round_status
 import market
 from aquarium import Aquarium
@@ -60,10 +61,12 @@ PARCELS_ON = bool((CFG.get("parcels") or {}).get("enabled"))  # 택배(해외 �
 WEB_CREDITS = [(k, n, c) for k, n, c in (("flow", "FLOW", "#4285f4"), ("higgsfield", "HIGGS", "#c6f432"))
                if (CFG.get(k) or {}).get("enabled")]
 ROUND_ON = bool((CFG.get("round") or {}).get("projects"))  # 라운드 하네스 페이지 (round.projects 가 있으면)
-PAGES = 8 + PARCELS_ON + ROUND_ON
+GRAFANA_ON = grafana.ON  # 모니터링 페이지 (grafana.tiles 가 있으면)
+PAGES = 8 + PARCELS_ON + ROUND_ON + GRAFANA_ON
 GAME_PAGE = 7  # 게임: 두더지 잡기 · 순서 기억
 PARCEL_PAGE = 8 if PARCELS_ON else -1  # 택배 (게임 다음)
 ROUND_PAGE = 8 + PARCELS_ON if ROUND_ON else -1  # 라운드 하네스 (택배 다음)
+GRAFANA_PAGE = 8 + PARCELS_ON + ROUND_ON if GRAFANA_ON else -1  # 모니터링 (라운드 다음)
 AQUA_PAGE = PAGES  # 어항 (넘김 순서 마지막, 화면보호기로도 사용)
 GAME_TICK = 0.05
 AQUA_FPS = 2  # d200.MIN_FRAME_SEC 와 맞춤 (덱은 초당 1~2장까지)
@@ -182,6 +185,7 @@ class Dashboard:
         self.rendered_minute = ""
         self.blink_on = False
         self.rounds: list = []
+        self.gf_tiles: list | None = []  # None = Grafana 에 닿지 않음
         self.machines: list[MachineStat] = []
         self.machines_at = 0.0
         self.raw_studio = StudioState(False, [])  # Herdr 원본 상태
@@ -330,6 +334,8 @@ class Dashboard:
             self.render()
             if self.page == 6:
                 self.pool.submit(self.refresh_market)
+            if self.page == GRAFANA_PAGE:
+                self.pool.submit(self.refresh_grafana)
         elif ev.index == 12:
             self.page = 1 if self.page == PAGES else self.page + 1
             if self.page == AQUA_PAGE:
@@ -338,6 +344,8 @@ class Dashboard:
             self.render()
             if self.page == 6:
                 self.pool.submit(self.refresh_market)
+            if self.page == GRAFANA_PAGE:
+                self.pool.submit(self.refresh_grafana)
         elif self.page == 3 and ev.index >= 13:  # 작업 현황의 넓은 칸 = 워크트리 버튼
             self.page = WT_PAGE
             self.render()
@@ -346,6 +354,8 @@ class Dashboard:
             self.on_worktree_press(ev.index, held)
         elif self.page == 3 and ev.index < 10:
             self.on_studio_press(ev.index)
+        elif self.page == GRAFANA_PAGE and ev.index < 10:  # 모니터링 칸: Grafana 대시보드 열기
+            self.pool.submit(grafana.open_dashboard)
         elif self.page == ROUND_PAGE and ev.index < 10:
             self.on_round_press(ev.index)
         elif self.page == 5 and (ev.index < 10 or ev.index >= 13):  # 넓은 타이머 칸(13·14)도 조작 가능
@@ -423,6 +433,8 @@ class Dashboard:
             self.pool.submit(self.refresh_worktrees)
         if page == ROUND_PAGE:
             self.pool.submit(self.refresh_rounds)
+        if page == GRAFANA_PAGE:
+            self.pool.submit(self.refresh_grafana)
 
     def login_llm(self, idx: int) -> bool:
         """요약(1페이지)·한도(2페이지)에서 idx 칸이 '로그인 필요' 상태인 LLM 칸인지."""
@@ -443,6 +455,8 @@ class Dashboard:
             items.append((PARCEL_PAGE, "택배", "도착 예상", "parcel", "#ff9e64"))
         if ROUND_ON:
             items.append((ROUND_PAGE, "라운드", "하네스", "gear", "#9ece6a"))
+        if GRAFANA_ON:
+            items.append((GRAFANA_PAGE, grafana.GF.get("name", "Grafana"), "모니터링", "chart", "#7dcfff"))
         items.append((AQUA_PAGE, "어항", "물멍 · 불멍 · 비 · 바다", "fish", "#7dcfff"))
         items.append((PRES_PAGE, "발표", "슬라이드 · 타이머 · 녹음", "bell", "#e0af68"))
         if short := shortcuts.home_item(SHORT_PAGE):
@@ -533,6 +547,11 @@ class Dashboard:
         step = count + 1 if name == key and time.time() - at < REPEAT_WINDOW else 0
         self.last_focus = (key, step, time.time())
         self.pool.submit(round_status.focus, s, step)
+
+    def refresh_grafana(self) -> None:
+        self.gf_tiles = grafana.collect()
+        if self.page == GRAFANA_PAGE:
+            self.render()
 
     def refresh_rounds(self) -> None:
         self.rounds = round_status.collect()
@@ -993,6 +1012,8 @@ class Dashboard:
                 armed = self.dev_armed[1] if self.dev_armed and self.dev_armed[0] == name and time.time() < self.dev_armed[2] else None
                 body = page_device(m, self.mole.get(name), dryrun_info(host) if host else {}, self.trash.get(name), armed) \
                     if m else {}
+            elif self.page == GRAFANA_PAGE:
+                body = page_grafana(self.gf_tiles)
             elif self.page == ROUND_PAGE:
                 body = page_round(self.rounds, {h or "local": n for n, h in MACHINES}, self.blink_on)
             else:
@@ -1004,6 +1025,12 @@ class Dashboard:
                 elif self.page == 6:
                     small = render_market(self.market_idx or market.indices(), self.market_breadth,
                                           market.VIEW_LABEL[market.VIEWS[self.market_view]])
+                elif self.page == GRAFANA_PAGE:
+                    bad = [g.label for g in self.gf_tiles or [] if g.warn]
+                    small = render_message(grafana.GF.get("name", "Grafana"),
+                                           ["Grafana 연결 안 됨" if self.gf_tiles is None else
+                                            ("경고: " + ", ".join(bad)) if bad else "정상",
+                                            "누르면 대시보드 열기"], "#f7768e" if bad or self.gf_tiles is None else "#7dcfff")
                 elif self.page == 3:  # 시계 대신 워크트리 요약 (누르면 워크트리 페이지)
                     small = render_worktree_summary(self.wts)
                 elif self.page == DEV_PAGE:
@@ -1045,6 +1072,8 @@ class Dashboard:
                 self.machines_at = time.time()
             if ROUND_ON:
                 self.pool.submit(self.refresh_rounds)
+            if self.page == GRAFANA_PAGE:
+                self.pool.submit(self.refresh_grafana)
             if time.time() - self.wts_at >= WT_POLL_SEC:
                 self.pool.submit(self.refresh_worktrees)
             if self.page == 6:

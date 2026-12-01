@@ -207,7 +207,7 @@ WORDS: list[tuple[str, str]] = sorted([
     ("정리 가능 상태가 아님", "not ready to remove"), ("업데이트 실패", "Update failed"), ("fetch 실패", "fetch failed"),
     ("확인 필요", "Confirm"), ("실행 중…", "Running…"), ("측정 중…", "measuring…"), ("측정 전", "not measured"),
     ("% 사용", "% used"), ("눌러봐", "Press me"), ("무제한", "Unlimited"), ("큰 파도", "big wave"),
-    ("먹이", "feed"), ("장작", "log"), ("실패", "failed"), ("읽기 실패", "Read failed"), ("라운드", "Rounds"), ("하네스", "Harness"), ("도는 중", "Running"), ("쉼", "Idle"), ("기타", "Other"), ("한도", "Limits"),
+    ("먹이", "feed"), ("장작", "log"), ("실패", "failed"), ("읽기 실패", "Read failed"), ("라운드", "Rounds"), ("모니터링", "Monitoring"), ("Grafana 연결 안 됨", "Grafana unreachable"), ("정상", "All good"), ("경고: ", "Alert: "), ("누르면 대시보드 열기", "Press to open dashboard"), ("하네스", "Harness"), ("도는 중", "Running"), ("쉼", "Idle"), ("기타", "Other"), ("한도", "Limits"),
     ("집중", "Focus"), ("홈", "Home"),
     ("터미널에서 로그인", "Log in in Terminal"), ("agy 컴퓨터에서", "On the agy computer"), ("agy 로그인", "sign in to agy"), ("끝나면 agy 종료", "then quit agy"),
     ("터미널을 못 열었어요", "couldn't open Terminal"), ("길게: 로그인", "Hold: log in"), ("로그인", "Log in"),

@@ -86,5 +86,7 @@
   "parcels": {"enabled": false},
   "flow": {"enabled": false},
   "higgsfield": {"enabled": false},
-  "round": {"projects": []}
+  "round": {"projects": []},
+  "grafana": {"name": "Grafana", "url": "http://localhost:3001", "user": "admin", "password": "admin",
+              "vars": {}, "range": "now-1h", "open": "/d/<dashboard-uid>", "tiles": []}
 }

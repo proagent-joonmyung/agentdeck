@@ -609,6 +609,19 @@ def page_market(view: str, quotes, show_price: bool = False) -> dict[int, Button
     return p
 
 
+def page_grafana(tiles) -> dict[int, Button]:
+    """모니터링: Grafana 패널 값 10칸. 경고값을 넘으면 빨간 칸."""
+    p: dict[int, Button] = {i: Button(bg=BG) for i in range(10)}
+    if tiles is None:
+        p[0] = Button(header="Grafana", raw_header=True, title="-", sub="연결 안 됨", bg=BG, accent=RED)
+        return p
+    for i, g in enumerate(tiles[:10]):
+        p[i] = Button(header=g.label, raw_header=True, title=g.text, bg="#5c2230" if g.warn else BG,
+                      header_fg="#ffffff" if g.warn else "#7dcfff", border=RED if g.warn else None,
+                      ratio=g.ratio, accent=RED if g.warn else "#7dcfff")
+    return p
+
+
 ROUND_HUES = ["#7dcfff", "#bb9af7", "#9ece6a", "#ff9e64", "#f7768e"]  # 프로젝트마다 한 색 (열 순서)
 ROUND_TRACK = "#2a2e42"  # 빈 슬롯
 
