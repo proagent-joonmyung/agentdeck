@@ -186,6 +186,7 @@ class Dashboard:
         self.blink_on = False
         self.rounds: list = []
         self.gf_tiles: list | None = []  # None = Grafana 에 닿지 않음
+        self.gf_service = 0  # grafana.SERVICES 순번 (가운데 버튼으로 전환)
         self.machines: list[MachineStat] = []
         self.machines_at = 0.0
         self.raw_studio = StudioState(False, [])  # Herdr 원본 상태
@@ -402,6 +403,11 @@ class Dashboard:
             else:
                 self.market_price = not self.market_price
                 self.render()
+        elif self.page == GRAFANA_PAGE and ev.index == 11 and held < LONG_PRESS and len(grafana.SERVICES) > 1:
+            self.gf_service = (self.gf_service + 1) % len(grafana.SERVICES)  # 가운데 짧게 = 서비스 전환
+            self.gf_tiles = []
+            self.render()
+            self.pool.submit(self.refresh_grafana)
         elif self.page == 6 and ev.index == 11 and held < LONG_PRESS:  # 히트맵: 가운데 짧게 = 보기 전환
             self.market_view = (self.market_view + 1) % len(market.VIEWS)
             self.market_quotes = None
@@ -549,7 +555,7 @@ class Dashboard:
         self.pool.submit(round_status.focus, s, step)
 
     def refresh_grafana(self) -> None:
-        self.gf_tiles = grafana.collect()
+        self.gf_tiles = grafana.collect(self.gf_service)
         if self.page == GRAFANA_PAGE:
             self.render()
 
@@ -1027,7 +1033,8 @@ class Dashboard:
                                           market.VIEW_LABEL[market.VIEWS[self.market_view]])
                 elif self.page == GRAFANA_PAGE:
                     bad = [g.label for g in self.gf_tiles or [] if g.warn]
-                    small = render_message(grafana.GF.get("name", "Grafana"),
+                    svc_name = grafana.SERVICES[self.gf_service]["name"]
+                    small = render_message(" · ".join(x for x in (grafana.GF.get("name", "Grafana"), svc_name) if x),
                                            ["Grafana 연결 안 됨" if self.gf_tiles is None else
                                             ("경고: " + ", ".join(bad)) if bad else "정상",
                                             "누르면 대시보드 열기"], "#f7768e" if bad or self.gf_tiles is None else "#7dcfff")
@@ -1055,6 +1062,9 @@ class Dashboard:
                     navs = nav_worktrees(self.brightness)
                 elif self.page == DEV_PAGE:
                     navs = nav_device(self.brightness)
+                elif self.page == GRAFANA_PAGE and len(grafana.SERVICES) > 1:
+                    nxt = grafana.SERVICES[(self.gf_service + 1) % len(grafana.SERVICES)]["name"]
+                    navs = nav(self.page, PAGES, self.brightness, ("보기", f"→ {nxt}"))
                 elif self.page == 6:
                     nxt = market.VIEW_LABEL[market.VIEWS[(self.market_view + 1) % len(market.VIEWS)]]
                     navs = nav(self.page, PAGES, self.brightness, ("보기", f"→ {nxt}"))

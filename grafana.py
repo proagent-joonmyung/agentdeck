@@ -5,6 +5,8 @@ config.json 의 grafana:
   vars                : 패널 쿼리 속 $변수 값 (예: {"project": "...", "datasource": "gcp-monitoring"})
   range               : 조회 범위 (기본 now-1h)
   open                : 칸을 눌렀을 때 열 대시보드 경로 (예: /d/sumthing-cloud-run/x)
+  services            : 가운데 버튼으로 돌려 볼 서비스 [{"name": "백엔드", "svc": "backend-prod"}, ...]
+                        칸 series 의 {svc} 가 지금 서비스로 바뀐다 ({svc} 없는 칸은 늘 같음, 예: DB)
   tiles               : 칸 목록 (최대 10). 각 칸
       label, dashboard(uid), panel(제목), series(시리즈 이름에 들어간 글자),
       agg(last|sum|max, 기본 last), scale(곱할 값), unit, pct(0~1 → %), warn(넘으면 빨강)
@@ -25,6 +27,7 @@ from config import CFG
 
 GF: dict = CFG.get("grafana") or {}
 ON = bool(GF.get("tiles"))
+SERVICES: list[dict] = GF.get("services") or [{"name": "", "svc": ""}]
 URL = GF.get("url", "http://localhost:3001").rstrip("/")
 
 
@@ -78,8 +81,9 @@ def _value(vals: list, agg: str) -> float | None:
     return sum(vals) if agg == "sum" else max(vals) if agg == "max" else vals[-1]
 
 
-def collect() -> list[Tile] | None:
-    """칸 값들. Grafana 에 닿지 않으면 None."""
+def collect(service: int = 0) -> list[Tile] | None:
+    """칸 값들 (service = SERVICES 순번). Grafana 에 닿지 않으면 None."""
+    svc = SERVICES[service % len(SERVICES)]["svc"]
     cache: dict[tuple, dict] = {}
     tiles = []
     for spec in GF.get("tiles", [])[:10]:
@@ -91,7 +95,8 @@ def collect() -> list[Tile] | None:
             return None
         except (KeyError, StopIteration, ValueError):
             cache[key] = {}
-        vals = next((v for n, v in cache[key].items() if spec["series"] in n), [])
+        series = spec["series"].replace("{svc}", svc)
+        vals = next((v for n, v in cache[key].items() if series in n), [])
         agg = spec.get("agg", "last")
         v = _value(vals, agg)
         if v is None and agg == "sum" and key in cache and cache[key]:
