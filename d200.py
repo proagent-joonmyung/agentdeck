@@ -458,7 +458,9 @@ def find_device_path(devices: list[dict] | None = None) -> bytes | None:
 
 
 RECONNECT_POLL_SEC = 2.0  # 장치가 없을 때 다시 찾는 간격
-RECONNECT_SETTLE_SEC = 1.0  # 다시 연 뒤 펌웨어가 준비될 때까지 기다렸다가 화면을 보낸다
+RECONNECT_SETTLE_SEC = 2.0  # 다시 연 뒤 펌웨어가 준비될 때까지 기다렸다가 화면을 보낸다
+SETTLE_MAX_SEC = 16.0  # 다시 붙자마자 또 굳으면 기다림을 두 배씩 늘린다 (이 값까지)
+FLAP_WINDOW_SEC = 30.0  # 다시 붙은 뒤 이 안에 굳으면 "부팅 중 과부하"로 본다
 
 
 def _log(msg: str) -> None:
@@ -483,6 +485,8 @@ class D200:
         self._last_revive_at = 0.0
         self._wedged = False  # 장치는 보이는데 쓰기를 거부함 (펌웨어가 굳음) → 읽기 스레드가 USB 리셋
         self._last_wedge_reset = 0.0
+        self._settle = RECONNECT_SETTLE_SEC
+        self._reconnected_at = 0.0
         self._last_frame = 0.0
         self._pace = threading.Lock()  # 여러 스레드가 동시에 그려도 프레임 간격을 지키게
         self.disconnected = threading.Event()  # reconnect=False 에서만 켜진다 (멈춤 신호)
@@ -545,7 +549,8 @@ class D200:
 
     def _restore_after_reconnect(self) -> None:
         """다시 연 장치에 밝기 · 작은 창 모드 · 마지막 화면을 다시 보낸다."""
-        if self._stop.wait(RECONNECT_SETTLE_SEC):
+        self._reconnected_at = time.monotonic()
+        if self._stop.wait(self._settle):
             return
         if self._brightness is not None:
             self.set_brightness(self._brightness)
@@ -613,8 +618,9 @@ class D200:
             self._last_frame = time.monotonic()
 
     def _resend_buttons(self) -> None:
-        # 기억한 패킷을 꺼내는 것과 보내는 것을 한 잠금 안에서 해서, 그 사이 새 화면이 나가도 옛 화면으로 덮지 않는다
-        with self._lock:
+        # 기억한 패킷을 꺼내는 것과 보내는 것을 한 잠금 안에서 해서, 그 사이 새 화면이 나가도 옛 화면으로 덮지 않는다.
+        # 재연결 직후 on_connect 가 곧바로 새 화면을 그리므로 _pace 로 간격을 지켜 두 장이 붙어 나가지 않게 한다
+        with self._pace, self._lock:
             if not self._last_buttons or self.dev is None:
                 return
             try:
@@ -626,7 +632,7 @@ class D200:
                 if not self.reconnect:
                     raise
                 return
-            self._last_write = time.monotonic()
+            self._last_write = self._last_frame = time.monotonic()
 
     # ---- 수신 ----
     def _parse(self, r: bytes) -> None:
@@ -677,6 +683,11 @@ class D200:
         """
         self._wedged = False
         self._drop()
+        # 2026-12-03 맥북 로그: 다시 붙고 2~3초 만에 또 굳기를 수십 번 반복. 부팅 중인 펌웨어에 화면을 몰아 보낸 탓
+        if self._reconnected_at and time.monotonic() - self._reconnected_at < FLAP_WINDOW_SEC:
+            self._settle = min(self._settle * 2, SETTLE_MAX_SEC)
+        else:
+            self._settle = RECONNECT_SETTLE_SEC
         if time.monotonic() - self._last_wedge_reset >= WEDGE_RESET_GAP_S:
             self._last_wedge_reset = time.monotonic()
             reset = revive_stuck_device(vid=VID, pid=PID)

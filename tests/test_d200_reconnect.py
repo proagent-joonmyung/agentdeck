@@ -224,3 +224,23 @@ class ReconnectTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class SettleBackoffTest(unittest.TestCase):
+    def test_wedge_soon_after_reconnect_doubles_settle_then_resets(self):
+        deck = d200.D200.__new__(d200.D200)
+        deck._settle, deck._reconnected_at, deck._last_wedge_reset = d200.RECONNECT_SETTLE_SEC, 0.0, 0.0
+        deck._wedged, deck.reconnect, deck.on_disconnect = True, True, None
+        deck._drop = lambda: None
+        with mock.patch.object(d200, "revive_stuck_device", return_value=True), \
+             mock.patch.object(d200.time, "sleep"):
+            deck._reconnected_at = time.monotonic()
+            deck._unwedge()
+            deck._unwedge()
+            self.assertEqual(deck._settle, d200.RECONNECT_SETTLE_SEC * 4)
+            for _ in range(10):
+                deck._unwedge()
+            self.assertEqual(deck._settle, d200.SETTLE_MAX_SEC)
+            deck._reconnected_at = time.monotonic() - d200.FLAP_WINDOW_SEC - 1
+            deck._unwedge()
+            self.assertEqual(deck._settle, d200.RECONNECT_SETTLE_SEC)
